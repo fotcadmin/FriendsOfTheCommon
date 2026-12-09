@@ -1005,37 +1005,126 @@
     });
 
     // =========================================================================
-    // 7. NEWS ARTICLES PREVIEW COMPONENT
+    // 7. NEWS ARTICLES PREVIEW COMPONENT (Card Crop + Full Article)
     // =========================================================================
     const NewsPreview = createClass({
       render: function() {
         const entry = this.props.entry;
         if (!entry) return null;
-        const image = resolveAssetUrl(this.props.getAsset, entry.getIn(['data', 'image']), '');
+        const mainImage = resolveAssetUrl(this.props.getAsset, entry.getIn(['data', 'image']), '');
+        const previewImage = resolveAssetUrl(this.props.getAsset, entry.getIn(['data', 'preview_image']), '');
+        const cardImage = previewImage || mainImage;
+
         const title = entry.getIn(['data', 'title']) || 'Article Title';
         const category = entry.getIn(['data', 'category']) || 'Campaign Update';
-        const date = entry.getIn(['data', 'date']) || '2026-10-02';
+        const rawDate = entry.getIn(['data', 'date']);
+        const dateStr = rawDate instanceof Date
+          ? rawDate.toISOString().slice(0, 10)
+          : (rawDate || new Date().toISOString().slice(0, 10));
         const author = entry.getIn(['data', 'author']) || 'The Friends of Tunbridge Wells & Rusthall Commons';
-        const photoCredit = entry.getIn(['data', 'photo_credit']);
-        const summary = entry.getIn(['data', 'summary']);
+
+        const mainCredit = entry.getIn(['data', 'photo_credit']) || '';
+        const previewCredit = entry.getIn(['data', 'preview_photo_credit']) || '';
+        const cardCreditRaw = previewCredit || mainCredit;
+        const formatCredit = function(c) {
+          if (!c || !c.trim()) return '';
+          return /^(photo|photograph)/i.test(c.trim()) ? c.trim() : 'Photo: ' + c.trim();
+        };
+
+        const summary = entry.getIn(['data', 'summary']) || 'Write a short 2–3 sentence summary excerpt for the News listing card...';
         const pdfUrl = entry.getIn(['data', 'pdf_url']);
         const pdfLabel = entry.getIn(['data', 'pdf_label']) || 'Download Document (PDF)';
 
-        return h('div', { style: { padding: '2rem', fontFamily: 'Inter, sans-serif', maxWidth: '800px', margin: '0 auto', color: '#18221b' } },
-          h('div', { style: { marginBottom: '1.5rem', borderBottom: '2px solid #d4ded8', paddingBottom: '1rem' } },
-            h('span', { style: { fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: 700, color: '#133926' } }, category),
-            h('h1', { style: { fontFamily: '"Frank Ruhl Libre", serif', fontSize: '2.2rem', color: '#133926', margin: '0.5rem 0' } }, title),
-            h('div', { style: { fontSize: '0.85rem', color: '#63726a' } }, 'Published: ' + date + ' • By ' + author)
+        return h('div', { className: 'preview-page-wrapper', style: { padding: '1.75rem', fontFamily: 'Inter, sans-serif', color: '#18221b' } },
+
+          // Section 1: Exact news.html Card Crop Preview (240px height)
+          h('div', { style: { maxWidth: '800px', margin: '0 auto 2.5rem auto', paddingBottom: '2rem', borderBottom: '2px dashed #c2ded0' } },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' } },
+              h('span', { style: { fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#133926', background: '#e8f2ec', padding: '0.25rem 0.6rem', borderRadius: '3px' } },
+                '1. News Page Card Preview (240px tall crop)'
+              ),
+              h('span', { style: { fontSize: '0.78rem', color: '#63726a' } },
+                previewImage ? 'Using custom Card Preview Image' : 'Using Main Article Image (upload a Card Preview Image to override)'
+              )
+            ),
+            h('article', { className: 'sharp-card news-card', style: { maxWidth: '520px', background: '#ffffff', border: '1px solid #d4ded8', display: 'flex', flexDirection: 'column' } },
+              cardImage ? h('div', { className: 'sharp-card-img-wrap' },
+                h('img', { src: cardImage, alt: title, style: { height: '240px', width: '100%', objectFit: 'cover', display: 'block' } })
+              ) : null,
+              h('div', { className: 'sharp-card-content', style: { padding: '1.5rem' } },
+                cardCreditRaw ? h('span', { className: 'photo-credit', style: { display: 'block', marginBottom: '0.5rem', fontSize: '0.78rem', color: '#63726a', fontStyle: 'italic' } }, formatCredit(cardCreditRaw)) : null,
+                h('span', { className: 'sharp-card-tag', style: { display: 'block', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#a8422b', marginBottom: '0.4rem' } }, category + ' • ' + dateStr),
+                h('h3', { className: 'sharp-card-h3', style: { fontFamily: '"Frank Ruhl Libre", serif', fontSize: '1.35rem', color: '#18221b', margin: '0 0 0.65rem 0', lineHeight: 1.25 } }, title),
+                h('p', { className: 'sharp-card-p', style: { fontSize: '0.94rem', color: '#4f5952', lineHeight: 1.6, margin: '0 0 1rem 0' } }, summary),
+                h('div', { style: { paddingTop: '0.85rem', borderTop: '1px solid #e6ece8' } },
+                  h('span', { className: 'btn btn-primary btn-sm', style: { display: 'inline-block', background: '#133926', color: '#ffffff', padding: '0.5rem 1rem', fontSize: '0.85rem', fontWeight: 600, borderRadius: '3px' } }, 'Read Full Article →')
+                )
+              )
+            )
           ),
-          image ? h('div', { style: { marginBottom: '1.5rem', border: '1px solid #d4ded8', background: '#fbf9f4' } },
-            h('img', { src: image, style: { width: '100%', maxHeight: '380px', objectFit: 'cover', display: 'block' } }),
-            photoCredit ? h('div', { style: { padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#63726a', borderTop: '1px solid #d4ded8' } }, photoCredit) : null
-          ) : null,
-          summary ? h('div', { style: { background: '#f5f8f6', borderLeft: '4px solid #133926', padding: '1rem 1.25rem', marginBottom: '1.5rem', fontSize: '1.05rem', fontStyle: 'italic', color: '#133926' } }, summary) : null,
-          h('div', { className: 'prose', style: { fontSize: '1rem', lineHeight: '1.7', color: '#2d3732' } }, this.props.widgetFor('body')),
-          pdfUrl ? h('div', { style: { marginTop: '2rem', paddingTop: '1rem', borderTop: '1px solid #d4ded8' } },
-            h('a', { href: pdfUrl, style: { display: 'inline-block', background: '#133926', color: '#ffffff', padding: '0.6rem 1.2rem', textDecoration: 'none', fontWeight: 600, fontSize: '0.9rem' } }, '📄 ' + pdfLabel)
-          ) : null
+
+          // Section 2: Full Article Page Preview (Uncropped Main Image)
+          h('div', { style: { maxWidth: '800px', margin: '0 auto' } },
+            h('div', { style: { marginBottom: '0.75rem' } },
+              h('span', { style: { fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#133926', background: '#e8f2ec', padding: '0.25rem 0.6rem', borderRadius: '3px' } },
+                '2. Full Article Page Preview (uncropped main image)'
+              )
+            ),
+            h('div', { style: { background: '#ffffff', border: '1px solid #d4ded8', padding: '2rem' } },
+              h('div', { style: { marginBottom: '1.5rem', borderBottom: '2px solid #d4ded8', paddingBottom: '1rem' } },
+                h('span', { style: { fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: 700, color: '#133926' } }, category),
+                h('h1', { style: { fontFamily: '"Frank Ruhl Libre", serif', fontSize: '2.1rem', color: '#133926', margin: '0.5rem 0', lineHeight: 1.2 } }, title),
+                h('div', { style: { fontSize: '0.85rem', color: '#63726a' } }, 'Published by ' + author + ' • ' + dateStr)
+              ),
+              mainImage ? h('div', { style: { marginBottom: '1.75rem', border: '1px solid #d4ded8', background: '#fbf9f4' } },
+                h('img', { src: mainImage, style: { width: '100%', height: 'auto', display: 'block' } }),
+                mainCredit ? h('div', { style: { padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#63726a', borderTop: '1px solid #d4ded8', fontStyle: 'italic' } }, formatCredit(mainCredit)) : null
+              ) : null,
+              h('div', { className: 'prose', style: { fontSize: '1.02rem', lineHeight: '1.75', color: '#2d3732' } }, this.props.widgetFor('body')),
+              pdfUrl ? h('div', { style: { marginTop: '2rem', paddingTop: '1rem', borderTop: '1px solid #d4ded8' } },
+                h('a', { href: pdfUrl, style: { display: 'inline-block', background: '#133926', color: '#ffffff', padding: '0.6rem 1.2rem', textDecoration: 'none', fontWeight: 600, fontSize: '0.9rem' } }, '📄 ' + pdfLabel)
+              ) : null
+            )
+          )
+        );
+      }
+    });
+
+    // =========================================================================
+    // 7B. EVENTS PREVIEW COMPONENT
+    // =========================================================================
+    const EventsPreview = createClass({
+      render: function() {
+        const entry = this.props.entry;
+        if (!entry) return null;
+        const title = entry.getIn(['data', 'title']) || 'Event Title';
+        const category = entry.getIn(['data', 'category']) || 'Conservation';
+        const hostBadge = entry.getIn(['data', 'host_badge']) || '';
+        const rawDate = entry.getIn(['data', 'date']);
+        const dateStr = rawDate instanceof Date
+          ? rawDate.toISOString().slice(0, 10)
+          : (rawDate || new Date().toISOString().slice(0, 10));
+        const time = entry.getIn(['data', 'time']) || '10:00am – 12:00 noon';
+        const location = entry.getIn(['data', 'location']) || 'Tunbridge Wells Common';
+        const description = entry.getIn(['data', 'description']) || '';
+        const bookingLabel = entry.getIn(['data', 'booking_label']) || 'Event Details →';
+        const image = resolveAssetUrl(this.props.getAsset, entry.getIn(['data', 'image']), '/assets/images/events/tw-common-volunteering.webp');
+
+        return h('div', { className: 'preview-page-wrapper', style: { padding: '2rem', fontFamily: 'Inter, sans-serif' } },
+          h('article', { className: 'nt-event-item event-card', style: { background: '#ffffff', border: '1px solid #d4ded8', padding: '1.25rem', display: 'flex', gap: '1.25rem', alignItems: 'center', flexWrap: 'wrap' } },
+            image ? h('img', { src: image, alt: title, style: { width: '140px', height: '140px', objectFit: 'cover', borderRadius: '4px' } }) : null,
+            h('div', { style: { flex: '1 1 280px' } },
+              h('span', { style: { display: 'inline-block', background: '#133926', color: '#ffffff', fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', padding: '0.2rem 0.55rem', borderRadius: '3px', marginBottom: '0.4rem' } },
+                category + (hostBadge ? ' • ' + hostBadge : '')
+              ),
+              h('h3', { style: { fontFamily: '"Frank Ruhl Libre", serif', fontSize: '1.35rem', margin: '0 0 0.35rem 0', color: '#18221b' } }, title),
+              h('div', { style: { fontSize: '0.85rem', color: '#4f5952', marginBottom: '0.5rem' } }, '🗓️ ' + dateStr + ' • ⏰ ' + time + ' • 📍 ' + location),
+              h('p', { style: { fontSize: '0.92rem', color: '#4f5952', margin: 0, lineHeight: 1.55 } }, description)
+            ),
+            h('div', null,
+              h('span', { style: { display: 'inline-block', background: '#133926', color: '#ffffff', padding: '0.55rem 1rem', borderRadius: '3px', fontSize: '0.85rem', fontWeight: 600 } }, bookingLabel)
+            )
+          )
         );
       }
     });
@@ -1044,6 +1133,7 @@
     // 8. REGISTER ALL PREVIEW TEMPLATES WITH DECAP CMS
     // =========================================================================
     CMS.registerPreviewTemplate("news", NewsPreview);
+    CMS.registerPreviewTemplate("events", EventsPreview);
     CMS.registerPreviewTemplate("campaign", CampaignPreview);
     CMS.registerPreviewTemplate("home", HomePreview);
     CMS.registerPreviewTemplate("about", AboutPreview);
@@ -1051,19 +1141,106 @@
     CMS.registerPreviewTemplate("contact", ContactPreview);
     CMS.registerPreviewTemplate("pages", PageDispatcherPreview);
 
-    // 9. Floating shortcut button to open Web Media Optimiser in a new tab
-    window.addEventListener('DOMContentLoaded', () => {
-      const btn = document.createElement('a');
-      btn.href = '/admin/optimiser.html';
-      btn.target = '_blank';
-      btn.rel = 'noopener';
-      btn.innerHTML = '📷 Media Optimiser';
-      btn.title = 'Convert images to WebP before uploading';
-      btn.style.cssText = 'position:fixed; bottom:20px; right:20px; z-index:999999; background:#133926; color:#ffffff; padding:10px 16px; border-radius:30px; font-family:Inter,sans-serif; font-size:13px; font-weight:600; text-decoration:none; box-shadow:0 4px 14px rgba(0,0,0,0.25); display:flex; align-items:center; gap:6px; transition:transform 0.2s, background 0.2s;';
-      btn.onmouseover = () => { btn.style.background = '#22583b'; btn.style.transform = 'scale(1.05)'; };
-      btn.onmouseout = () => { btn.style.background = '#133926'; btn.style.transform = 'scale(1)'; };
-      document.body.appendChild(btn);
-    });
+    // =========================================================================
+    // 9. CONTEXT-AWARE PUBLISH BUTTON LABELS & FLOATING HELPERS
+    //    - New entries (#/collections/.../new): "Publish"
+    //    - Existing entries (#/collections/.../entries/...): "Save & Publish Changes"
+    // =========================================================================
+    (function initCmsWorkflowHelpers() {
+      const EDIT_LABEL_MAP = {
+        'Publish': 'Save & Publish Changes',
+        'Publish now': 'Save & publish changes now',
+        'Publish and create new': 'Save changes & create new',
+        'Publish and duplicate': 'Save changes & duplicate'
+      };
+      const NEW_LABEL_MAP = {
+        'Save & Publish Changes': 'Publish',
+        'Save & publish changes now': 'Publish now',
+        'Save changes & create new': 'Publish and create new',
+        'Save changes & duplicate': 'Publish and duplicate'
+      };
+
+      function isEditingExistingEntry() {
+        return /^#\/collections\/[^/]+\/entries\/.+/.test(window.location.hash || '');
+      }
+
+      function isInsideEditor() {
+        return /^#\/collections\/[^/]+\/(new|entries\/.+)/.test(window.location.hash || '');
+      }
+
+      let syncScheduled = false;
+      function syncPublishButtonLabels() {
+        syncScheduled = false;
+        const editingExisting = isEditingExistingEntry();
+        const labelMap = editingExisting ? EDIT_LABEL_MAP : NEW_LABEL_MAP;
+
+        // Walk text nodes inside the top header toolbar & any open dropdown menus
+        // (Mutating textNode.nodeValue in place preserves React's DOM node references)
+        const candidates = document.querySelectorAll('header, [role="menu"], [class*="Dropdown"], [class*="Toolbar"]');
+        candidates.forEach(el => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+            acceptNode: function(n) {
+              const p = n.parentElement;
+              if (p && (p.tagName === 'INPUT' || p.tagName === 'TEXTAREA' || p.tagName === 'SCRIPT' || p.tagName === 'STYLE')) {
+                return NodeFilter.FILTER_REJECT;
+              }
+              return NodeFilter.FILTER_ACCEPT;
+            }
+          });
+          let node;
+          while ((node = walker.nextNode())) {
+            const trimmed = node.nodeValue ? node.nodeValue.trim() : '';
+            if (trimmed && Object.prototype.hasOwnProperty.call(labelMap, trimmed)) {
+              node.nodeValue = node.nodeValue.replace(trimmed, labelMap[trimmed]);
+            }
+          }
+        });
+
+        // Update floating live-deploy status pill visibility (guard against redundant DOM writes)
+        const hintPill = document.getElementById('fotc-deploy-hint');
+        if (hintPill) {
+          const nextDisplay = isInsideEditor() ? 'flex' : 'none';
+          const nextText = editingExisting
+            ? '💡 Editing live item — changes appear on the website ~30–60s after clicking Save & Publish Changes'
+            : '💡 Publishing commits directly — new items appear on the website in ~30–60s';
+          if (hintPill.style.display !== nextDisplay) hintPill.style.display = nextDisplay;
+          if (hintPill.textContent !== nextText) hintPill.textContent = nextText;
+        }
+      }
+
+      function scheduleSync() {
+        if (!syncScheduled) {
+          syncScheduled = true;
+          window.requestAnimationFrame(syncPublishButtonLabels);
+        }
+      }
+
+      window.addEventListener('hashchange', scheduleSync);
+
+      window.addEventListener('DOMContentLoaded', () => {
+        // Floating shortcut button to open Web Media Optimiser in a new tab
+        const btn = document.createElement('a');
+        btn.href = '/admin/optimiser.html';
+        btn.target = '_blank';
+        btn.rel = 'noopener';
+        btn.innerHTML = '📷 Media Optimiser';
+        btn.title = 'Convert images to WebP before uploading';
+        btn.style.cssText = 'position:fixed; bottom:20px; right:20px; z-index:999999; background:#133926; color:#ffffff; padding:10px 16px; border-radius:30px; font-family:Inter,sans-serif; font-size:13px; font-weight:600; text-decoration:none; box-shadow:0 4px 14px rgba(0,0,0,0.25); display:flex; align-items:center; gap:6px; transition:transform 0.2s, background 0.2s;';
+        btn.onmouseover = () => { btn.style.background = '#22583b'; btn.style.transform = 'scale(1.05)'; };
+        btn.onmouseout = () => { btn.style.background = '#133926'; btn.style.transform = 'scale(1)'; };
+        document.body.appendChild(btn);
+
+        // Subtle deploy timing hint pill in bottom-left when inside the editor
+        const hint = document.createElement('div');
+        hint.id = 'fotc-deploy-hint';
+        hint.style.cssText = 'position:fixed; bottom:20px; left:20px; z-index:999998; background:#fbf9f4; color:#133926; border:1px solid #c2ded0; border-left:4px solid #133926; padding:8px 14px; border-radius:6px; font-family:Inter,sans-serif; font-size:12px; font-weight:500; box-shadow:0 3px 10px rgba(0,0,0,0.1); display:none; align-items:center; max-width:520px; pointer-events:none;';
+        document.body.appendChild(hint);
+
+        const observer = new MutationObserver(scheduleSync);
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        scheduleSync();
+      });
+    })();
   </script>
 </body>
 </html>

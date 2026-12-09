@@ -2,13 +2,16 @@
 
 /**
  * Static Build Script for Friends of the Commons
- * Reads structured CMS content from data/pages/ and compiles it into static HTML.
+ * Reads structured CMS content from data/ and compiles it into static HTML.
  * Synchronises:
  *  - data/pages/home.json     -> index.html
  *  - data/pages/campaign.json -> campaign.html
  *  - data/pages/about.json    -> about.html
  *  - data/pages/support.json  -> support-us.html
  *  - data/pages/contact.json  -> contact.html
+ *  - data/news/*.json         -> news.html + news/*.html
+ *  - data/events/*.json       -> events.html
+ *  - data/site-config.json    -> site-wide notice banner & membership tiers
  */
 
 const fs = require('fs');
@@ -381,8 +384,7 @@ function buildCampaignPage() {
               </div>
             </div>
           </div>
-        </div>
-`;
+        </div>`;
       html = html.replace(videoPattern, newVideo);
     }
   }
@@ -460,8 +462,7 @@ ${risksHtml}
               </aside>
             </div>
           </div>
-        </div>
-`;
+        </div>`;
       html = html.replace(safeguardsPattern, newSafeguards);
     }
   }
@@ -478,8 +479,7 @@ ${risksHtml}
           <p style="color: var(--nt-muted); margin-top: 0.5rem; font-size: 1rem;">
             ${sc.lead || ''}
           </p>
-        </div>
-`;
+        </div>`;
       html = html.replace(showcasePattern, newShowcase);
     }
   }
@@ -592,8 +592,7 @@ function buildAboutPage() {
           <p style="color: var(--nt-muted); margin-top: 0.5rem; font-size: 1.05rem; max-width: 820px;">
             ${os.intro || os.description || ''}
           </p>
-        </div>
-`;
+        </div>`;
       html = html.replace(osPattern, newOs);
     }
   }
@@ -849,8 +848,7 @@ ${ogTiersHtml}
           </div>
         </div>
       </div>
-    </section>
-`;
+    </section>`;
       html = html.replace(donatePattern, newDonate);
     }
   }
@@ -985,8 +983,7 @@ function buildContactPage() {
               <p style="font-size: 0.88rem; color: var(--nt-charcoal); line-height: 1.6; margin: 0;">
                 ${p.text}
               </p>
-            </div>
-          `;
+            </div>`;
       html = html.replace(privacyPattern, newPrivacy);
     }
   }
@@ -1095,6 +1092,30 @@ function renderNewsMarkdown(md) {
   return htmlBlocks.join('\n\n');
 }
 
+function normalizeNewsUrl(rawUrl, fallbackSlug) {
+  const cleaned = String(rawUrl || '').trim().replace(/^\//, '');
+  if (!cleaned || cleaned === 'news/article-template.html' || cleaned === 'article-template.html') {
+    return `news/${fallbackSlug}.html`;
+  }
+  if (/^https?:\/\//i.test(cleaned)) {
+    return cleaned;
+  }
+  let slugPath = cleaned;
+  if (!slugPath.startsWith('news/')) {
+    slugPath = `news/${slugPath}`;
+  }
+  if (!slugPath.endsWith('.html')) {
+    slugPath = `${slugPath.replace(/\/$/, '')}.html`;
+  }
+  return slugPath;
+}
+
+function formatPhotoCredit(rawCredit) {
+  if (!rawCredit || !String(rawCredit).trim()) return '';
+  const trimmed = String(rawCredit).trim();
+  return /^(photo|photograph)/i.test(trimmed) ? trimmed : `Photo: ${trimmed}`;
+}
+
 function buildNewsArticleHtml(article) {
   const title = escapeHtml(article.title);
   const summary = escapeHtml(article.summary);
@@ -1103,15 +1124,13 @@ function buildNewsArticleHtml(article) {
   const dateDisplay = escapeHtml(article.formattedDate || 'Latest Update');
   const canonicalUrl = `https://friendsofthecommons.uk/${article.url}`;
   const imageRel = article.resolvedImage ? `../${article.resolvedImage}` : '../assets/images/march/march-community-rally.webp';
-  const creditText = article.photo_credit
-    ? (/^(photo|photograph)/i.test(article.photo_credit.trim()) ? article.photo_credit.trim() : `Photo: ${article.photo_credit.trim()}`)
-    : '';
+  const creditText = formatPhotoCredit(article.photo_credit);
   const bodyHtml = renderNewsMarkdown(article.body);
 
   const imageBlock = article.resolvedImage
-    ? `        <!-- Featured Image -->
+    ? `        <!-- Featured Image (Uncropped Full-Frame) -->
         <div class="sharp-card" style="margin-bottom: 2.5rem;">
-          <img src="${imageRel}" alt="${title}" width="860" height="440" style="width: 100%; height: auto; max-height: 440px; object-fit: cover; display: block;">
+          <img src="${imageRel}" alt="${title}" width="860" height="484" style="width: 100%; height: auto; display: block;">
           ${creditText ? `<span class="photo-credit">${escapeHtml(creditText)}</span>` : ''}
         </div>\n\n`
     : '';
@@ -1336,8 +1355,12 @@ function buildNewsPages() {
     const date = extractNewsDate(raw, file);
     const formattedDate = formatNewsDate(date);
     const fallbackSlug = file.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/\.json$/, '');
-    const url = (raw.url || `news/${fallbackSlug}.html`).replace(/^\//, '');
+    const url = normalizeNewsUrl(raw.url, fallbackSlug);
     const resolvedImage = resolveNewsImage(raw.image);
+    const resolvedPreviewImage = raw.preview_image ? resolveNewsImage(raw.preview_image) : resolvedImage;
+    const cardPhotoCredit = (raw.preview_photo_credit && String(raw.preview_photo_credit).trim())
+      ? raw.preview_photo_credit
+      : raw.photo_credit;
 
     return {
       ...raw,
@@ -1345,7 +1368,9 @@ function buildNewsPages() {
       date,
       formattedDate,
       url,
-      resolvedImage
+      resolvedImage,
+      resolvedPreviewImage,
+      cardPhotoCredit
     };
   });
 
@@ -1366,8 +1391,19 @@ function buildNewsPages() {
     }
   }
 
-  // 2. Compile news.html #news-grid
+  // 2. Compile news.html #news-grid (using optional preview_image with fallback to main image)
   let newsHtml = fs.readFileSync(newsHtmlPath, 'utf8');
+
+  // Sync LCP preload tag in news.html head with the top story's card image
+  if (articles.length > 0 && articles[0].resolvedPreviewImage) {
+    const topImg = articles[0].resolvedPreviewImage;
+    const mime = topImg.endsWith('.webp') ? 'image/webp' : (topImg.endsWith('.png') ? 'image/png' : 'image/jpeg');
+    newsHtml = newsHtml.replace(
+      /<link rel="preload" as="image" href="[^"]*"[^>]*>/,
+      `<link rel="preload" as="image" href="${escapeHtml(topImg)}" type="${mime}" fetchpriority="high">`
+    );
+  }
+
   const gridPattern = /(<div id="news-grid" class="grid-2 news-article-grid"[^>]*>)[\s\S]*?(<\/div>\s*<div class="load-more-wrapper")/;
 
   if (gridPattern.test(newsHtml)) {
@@ -1377,13 +1413,12 @@ function buildNewsPages() {
       const category = escapeHtml(article.category || 'News');
       const tagText = article.formattedDate ? `${category} &bull; ${escapeHtml(article.formattedDate)}` : category;
       const imgPriority = idx === 0 ? 'fetchpriority="high"' : 'loading="lazy"';
-      const creditText = article.photo_credit
-        ? (/^(photo|photograph)/i.test(article.photo_credit.trim()) ? article.photo_credit.trim() : `Photo: ${article.photo_credit.trim()}`)
-        : '';
+      const cardImg = article.resolvedPreviewImage || article.resolvedImage;
+      const creditText = formatPhotoCredit(article.cardPhotoCredit);
 
-      const imgMarkup = article.resolvedImage
+      const imgMarkup = cardImg
         ? `            <div class="sharp-card-img-wrap">
-              <img src="${escapeHtml(article.resolvedImage)}" alt="${title}" width="550" height="260" ${imgPriority} decoding="async" style="height: 240px; width: 100%; object-fit: cover;">
+              <img src="${escapeHtml(cardImg)}" alt="${title}" width="550" height="260" ${imgPriority} decoding="async" style="height: 240px; width: 100%; object-fit: cover;">
             </div>\n`
         : '';
 
@@ -1421,6 +1456,221 @@ ${creditMarkup}              <span class="sharp-card-tag">${tagText}</span>
 }
 
 // -------------------------------------------------------------
+// 7. EVENTS & GUIDED WALKS COMPILER (events.html)
+// -------------------------------------------------------------
+function formatEventDateParts(dateStr) {
+  if (!dateStr) {
+    return { monthShort: 'TBC', dayTwoDigit: '--', fullWeekdayDate: 'Date to be confirmed' };
+  }
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) {
+    return { monthShort: 'TBC', dayTwoDigit: '--', fullWeekdayDate: dateStr };
+  }
+  const monthShort = d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
+  const dayTwoDigit = String(d.getUTCDate()).padStart(2, '0');
+  const weekday = d.toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  const dayMonthYear = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return {
+    monthShort,
+    dayTwoDigit,
+    fullWeekdayDate: `${weekday} ${dayMonthYear}`
+  };
+}
+
+function buildEventsPage() {
+  const eventsDir = path.join(rootDir, 'data/events');
+  const eventsHtmlPath = path.join(rootDir, 'events.html');
+
+  if (!fs.existsSync(eventsDir) || !fs.existsSync(eventsHtmlPath)) {
+    console.warn('[Build] Notice: Skipping events page (missing directory or events.html).');
+    return;
+  }
+
+  const files = fs.readdirSync(eventsDir).filter(f => f.endsWith('.json'));
+  const events = files
+    .map(file => {
+      const raw = JSON.parse(fs.readFileSync(path.join(eventsDir, file), 'utf8'));
+      const date = extractNewsDate(raw, file);
+      const cleanImg = (raw.image || '').replace(/^\//, '');
+      const resolvedImage = (cleanImg && fs.existsSync(path.join(rootDir, cleanImg)))
+        ? cleanImg
+        : 'assets/images/events/tw-common-volunteering.webp';
+      return {
+        ...raw,
+        _file: file,
+        date,
+        resolvedImage
+      };
+    })
+    .filter(ev => ev.is_active !== false);
+
+  // Sort chronologically ascending (runtime JS moves past dates into #past-events-list)
+  events.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.title || '').localeCompare(b.title || ''));
+
+  let eventsHtml = fs.readFileSync(eventsHtmlPath, 'utf8');
+  const upcomingPattern = /(<div id="upcoming-events"[^>]*>\s*<div id="no-upcoming-events"[\s\S]*?<\/div>)[\s\S]*?(<\/div>\s*<!-- Conservators Partnership Notice)/;
+
+  if (upcomingPattern.test(eventsHtml)) {
+    const cardsHtml = events.map((ev, idx) => {
+      const title = escapeHtml(ev.title);
+      const category = escapeHtml(ev.category || 'Conservation');
+      const hostBadge = ev.host_badge ? ` &bull; ${escapeHtml(ev.host_badge)}` : '';
+      const { monthShort, dayTwoDigit, fullWeekdayDate } = formatEventDateParts(ev.date);
+      const time = escapeHtml(ev.time || '10:00am – 12:00 noon').replace(/–/g, '&ndash;');
+      const location = escapeHtml(ev.location || 'Tunbridge Wells & Rusthall Commons');
+      const description = escapeHtml(ev.description || '');
+      const bookingUrl = (ev.booking_url || 'contact.html').trim();
+      const isExternal = /^https?:\/\//i.test(bookingUrl);
+      const targetAttrs = isExternal ? ' target="_blank" rel="noopener"' : '';
+      const rawLabel = (ev.booking_label || 'Event Details →').replace(/→/g, '&rarr;');
+      const safeLabel = escapeHtml(ev.booking_label || 'Event Details').replace(/→/g, '&rarr;');
+      const finalLabel = /&rarr;$/.test(safeLabel) ? safeLabel : (rawLabel.includes('&rarr;') ? safeLabel : `${safeLabel} &rarr;`);
+      const isPrimary = /book|eventbrite/i.test(`${ev.booking_label || ''} ${bookingUrl}`);
+      const btnClass = isPrimary ? 'btn-primary' : 'btn-secondary';
+      const imgPriority = idx === 0 ? 'fetchpriority="high"' : 'loading="lazy"';
+
+      return `          <!-- Event: ${title} (${ev.date}) -->
+          <article class="nt-event-item event-card" data-event-date="${escapeHtml(ev.date)}">
+            <div class="nt-event-media">
+              <img src="${escapeHtml(ev.resolvedImage)}" alt="${title}" width="240" height="240" ${imgPriority} decoding="async">
+              <div class="nt-event-date-overlay">
+                <span class="event-month">${escapeHtml(monthShort)}</span>
+                <span class="event-day">${escapeHtml(dayTwoDigit)}</span>
+              </div>
+            </div>
+            <div class="nt-event-details">
+              <span class="nt-tag" style="background: var(--nt-green-deep); color: #ffffff; margin-bottom: 0.35rem;">
+                ${category}${hostBadge}
+              </span>
+              <h3>${title}</h3>
+              <div class="nt-event-meta">
+                <span>🗓️ ${escapeHtml(fullWeekdayDate)}</span> &bull; <span>⏰ ${time}</span> &bull; <span>📍 ${location}</span>
+              </div>
+              <p style="color: var(--nt-muted); font-size: 0.95rem; margin: 0.35rem 0 0 0;">
+                ${description}
+              </p>
+            </div>
+            <div class="nt-event-action">
+              <a href="${escapeHtml(bookingUrl)}"${targetAttrs} class="btn ${btnClass} btn-sm" style="white-space: nowrap;">${finalLabel}</a>
+            </div>
+          </article>`;
+    }).join('\n\n');
+
+    eventsHtml = eventsHtml.replace(upcomingPattern, `$1\n\n${cardsHtml}\n\n        $2`);
+    fs.writeFileSync(eventsHtmlPath, eventsHtml, 'utf8');
+    console.log(`[Build] Successfully compiled ${events.length} events into events.html`);
+  }
+}
+
+// -------------------------------------------------------------
+// 8. SITE SETTINGS & DIRECT DEBIT COMPILER (data/site-config.json)
+// -------------------------------------------------------------
+function buildSiteSettings() {
+  const configPath = path.join(rootDir, 'data/site-config.json');
+  if (!fs.existsSync(configPath)) return;
+
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+
+  // 1. Synchronise Top Notice / Emergency Banner across subpages & generated news articles
+  if (config.notice_banner) {
+    const nb = config.notice_banner;
+    const subpages = [
+      'campaign.html',
+      'explore.html',
+      'news.html',
+      'events.html',
+      'support-us.html',
+      'about.html',
+      'contact.html',
+      'legacy.html',
+      'membership-details.html'
+    ];
+    const newsHtmlDir = path.join(rootDir, 'news');
+    if (fs.existsSync(newsHtmlDir)) {
+      for (const f of fs.readdirSync(newsHtmlDir)) {
+        if (f.endsWith('.html') && f !== 'article-template.html') {
+          subpages.push(path.join('news', f));
+        }
+      }
+    }
+
+    const bannerPattern = /<!-- Urgent Top Announcement Bar -->\s*<aside class="urgent-notice-bar"[\s\S]*?<\/aside>/;
+    for (const relFile of subpages) {
+      const fullPath = path.join(rootDir, relFile);
+      if (!fs.existsSync(fullPath)) continue;
+      const original = fs.readFileSync(fullPath, 'utf8');
+      if (!bannerPattern.test(original)) continue;
+
+      const isSubdir = relFile.includes('/') || relFile.includes(path.sep);
+      const rawUrl = (nb.link_url || 'campaign.html#pledge').trim();
+      const resolvedUrl = (!isSubdir || /^https?:\/\/|^\//i.test(rawUrl) || rawUrl.startsWith('../'))
+        ? rawUrl
+        : `../${rawUrl}`;
+      const badge = escapeHtml(nb.badge || 'COMMONS SALE NOTICE');
+      const message = escapeHtml(nb.message || '');
+      const linkText = escapeHtml(nb.link_text || 'Read bid details & pledge support →').replace(/→/g, '&rarr;');
+
+      const replacement = nb.enabled === false
+        ? `<!-- Urgent Top Announcement Bar -->\n  <aside class="urgent-notice-bar" role="region" aria-label="Campaign Notice" style="display: none;">\n  </aside>`
+        : `<!-- Urgent Top Announcement Bar -->
+  <aside class="urgent-notice-bar" role="region" aria-label="Campaign Notice">
+    <div class="urgent-notice-content">
+      <span class="urgent-tag">${badge}</span>
+      <span class="urgent-text">${message}</span>
+      <a href="${escapeHtml(resolvedUrl)}" class="urgent-link">${linkText}</a>
+    </div>
+  </aside>`;
+
+      const updated = original.replace(bannerPattern, replacement);
+      if (updated !== original) {
+        fs.writeFileSync(fullPath, updated, 'utf8');
+      }
+    }
+  }
+
+  // 2. Synchronise Membership Direct Debit Prices & GoCardless URLs on support-us.html
+  const supportPath = path.join(rootDir, 'support-us.html');
+  if (config.membership && fs.existsSync(supportPath)) {
+    let html = fs.readFileSync(supportPath, 'utf8');
+    const original = html;
+
+    if (config.membership.individual) {
+      const ind = config.membership.individual;
+      const currency = ind.currency || '£';
+      const price = ind.price != null ? ind.price : 10;
+      const period = ind.period || 'year';
+      const title = escapeHtml(ind.title || 'Individual Member');
+      const url = escapeHtml(ind.url || 'https://pay.gocardless.com/BRT00035S4J5CTW');
+
+      html = html.replace(
+        /(<!-- Tier 1: Individual -->[\s\S]*?<div class="tier-name">)[^<]*(<\/div>\s*<div class="tier-price">)[\s\S]*?(<\/div>[\s\S]*?<a href=")[^"]*("[\s\S]*?data-gocardless-url=")[^"]*(" data-plan="individual"[\s\S]*?>\s*)[\s\S]*?(\s*<\/a>)/,
+        `$1${title}$2${escapeHtml(currency)}${price} <span>/ ${escapeHtml(period)}</span>$3${url}$4${url}$5Join via Direct Debit (&pound;${price}/yr) &rarr;$6`
+      );
+    }
+
+    if (config.membership.family) {
+      const fam = config.membership.family;
+      const currency = fam.currency || '£';
+      const price = fam.price != null ? fam.price : 20;
+      const period = fam.period || 'year';
+      const title = escapeHtml(fam.title || 'Family / Household');
+      const url = escapeHtml(fam.url || 'https://pay.gocardless.com/BRT0003629VSFKA');
+
+      html = html.replace(
+        /(<!-- Tier 2: Family -->[\s\S]*?<div class="tier-name">)[^<]*(<\/div>\s*<div class="tier-price">)[\s\S]*?(<\/div>[\s\S]*?<a href=")[^"]*("[\s\S]*?data-gocardless-url=")[^"]*(" data-plan="household"[\s\S]*?>\s*)[\s\S]*?(\s*<\/a>)/,
+        `$1${title}$2${escapeHtml(currency)}${price} <span>/ ${escapeHtml(period)}</span>$3${url}$4${url}$5Join via Direct Debit (&pound;${price}/yr) &rarr;$6`
+      );
+    }
+
+    if (html !== original) {
+      fs.writeFileSync(supportPath, html, 'utf8');
+    }
+  }
+
+  console.log('[Build] Successfully synchronised data/site-config.json across site pages');
+}
+
+// -------------------------------------------------------------
 // EXECUTE ALL PAGE COMPILERS
 // -------------------------------------------------------------
 function buildAll() {
@@ -1431,6 +1681,8 @@ function buildAll() {
   buildSupportPage();
   buildContactPage();
   buildNewsPages();
+  buildEventsPage();
+  buildSiteSettings();
   minifyAll();
   console.log('--- Build Finished Successfully ---');
 }

@@ -1,0 +1,6 @@
+# Netlify Build & Deployment Configuration
+# Ensures every Decap CMS publish or edit automatically compiles data/*.json into static HTML.
+
+[build]
+  command = "npm run build"
+  publish = "."
