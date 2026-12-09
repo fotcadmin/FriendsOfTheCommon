@@ -996,6 +996,431 @@ function buildContactPage() {
 }
 
 // -------------------------------------------------------------
+// 6. NEWS & STORIES COMPILER (news.html + news/*.html)
+// -------------------------------------------------------------
+const GENERATED_NEWS_MARKER = '<!-- Generated from data/news/ by scripts/build.js -->';
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function resolveNewsImage(rawImage) {
+  if (!rawImage) return '';
+  const clean = rawImage.replace(/^\//, '');
+  if (fs.existsSync(path.join(rootDir, clean))) {
+    return clean;
+  }
+  const base = path.basename(clean);
+  const marchCandidate = path.join('assets/images/march', base);
+  if (fs.existsSync(path.join(rootDir, marchCandidate))) {
+    return marchCandidate;
+  }
+  return clean;
+}
+
+function extractNewsDate(data, filename) {
+  if (data.date && /^\d{4}-\d{2}-\d{2}/.test(data.date.trim())) {
+    return data.date.trim().slice(0, 10);
+  }
+  const match = filename.match(/^(\d{4}-\d{2}-\d{2})-/);
+  return match ? match[1] : '';
+}
+
+function formatNewsDate(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+}
+
+function renderInlineMarkdown(text) {
+  let out = escapeHtml(text);
+  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]+|[a-zA-Z0-9._\-/#]+)\)/g, (_, label, href) => {
+    const isExternal = /^https?:\/\//i.test(href);
+    const attrs = isExternal ? ' target="_blank" rel="noopener"' : '';
+    return `<a href="${href}"${attrs} style="color: var(--nt-green-deep); font-weight: 600; text-decoration: underline;">${label}</a>`;
+  });
+  out = out.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/\*(.+?)\*/g, '<em>$1</em>');
+  return out;
+}
+
+function renderNewsMarkdown(md) {
+  if (!md) return '';
+  const blocks = String(md).trim().split(/\n\s*\n+/);
+  let isFirstParagraph = true;
+  const htmlBlocks = [];
+
+  for (const rawBlock of blocks) {
+    const block = rawBlock.trim();
+    if (!block) continue;
+
+    if (block.startsWith('### ')) {
+      const headingText = block.slice(4).trim().replace(/^\*\*(.*)\*\*$/, '$1');
+      htmlBlocks.push(`          <h3 style="font-family: var(--font-serif); font-size: 1.35rem; color: var(--nt-green-deep); margin: 1.75rem 0 0.65rem;">\n            ${renderInlineMarkdown(headingText)}\n          </h3>`);
+      continue;
+    }
+
+    if (block.startsWith('## ')) {
+      const headingText = block.slice(3).trim().replace(/^\*\*(.*)\*\*$/, '$1');
+      htmlBlocks.push(`          <h2 style="font-family: var(--font-serif); font-size: 1.65rem; color: var(--nt-green-deep); margin: 2rem 0 0.75rem;">\n            ${renderInlineMarkdown(headingText)}\n          </h2>`);
+      continue;
+    }
+
+    const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.every(l => l.startsWith('- ') || l.startsWith('* '))) {
+      const items = lines.map(l => `            <li>${renderInlineMarkdown(l.slice(2).trim())}</li>`).join('\n');
+      htmlBlocks.push(`          <ul style="margin: 1rem 0 1.5rem; padding-left: 1.5rem; display: flex; flex-direction: column; gap: 0.5rem;">\n${items}\n          </ul>`);
+      continue;
+    }
+
+    const paraContent = renderInlineMarkdown(lines.join(' '));
+    if (isFirstParagraph) {
+      isFirstParagraph = false;
+      htmlBlocks.push(`          <p class="lead" style="font-size: 1.2rem; font-weight: 500; color: var(--nt-green-deep); line-height: 1.6; margin-bottom: 1.75rem;">\n            ${paraContent}\n          </p>`);
+    } else {
+      htmlBlocks.push(`          <p>\n            ${paraContent}\n          </p>`);
+    }
+  }
+
+  return htmlBlocks.join('\n\n');
+}
+
+function buildNewsArticleHtml(article) {
+  const title = escapeHtml(article.title);
+  const summary = escapeHtml(article.summary);
+  const category = escapeHtml(article.category || 'News');
+  const author = escapeHtml(article.author || 'The Friends of Tunbridge Wells & Rusthall Commons');
+  const dateDisplay = escapeHtml(article.formattedDate || 'Latest Update');
+  const canonicalUrl = `https://friendsofthecommons.uk/${article.url}`;
+  const imageRel = article.resolvedImage ? `../${article.resolvedImage}` : '../assets/images/march/march-community-rally.webp';
+  const creditText = article.photo_credit
+    ? (/^(photo|photograph)/i.test(article.photo_credit.trim()) ? article.photo_credit.trim() : `Photo: ${article.photo_credit.trim()}`)
+    : '';
+  const bodyHtml = renderNewsMarkdown(article.body);
+
+  const imageBlock = article.resolvedImage
+    ? `        <!-- Featured Image -->
+        <div class="sharp-card" style="margin-bottom: 2.5rem;">
+          <img src="${imageRel}" alt="${title}" width="860" height="440" style="width: 100%; height: auto; max-height: 440px; object-fit: cover; display: block;">
+          ${creditText ? `<span class="photo-credit">${escapeHtml(creditText)}</span>` : ''}
+        </div>\n\n`
+    : '';
+
+  const pdfBlock = article.pdf_url
+    ? `\n          <div style="margin: 2rem 0; display: flex; gap: 1rem; flex-wrap: wrap;">
+            <a href="${escapeHtml(article.pdf_url)}" target="_blank" rel="noopener" class="btn btn-primary">${escapeHtml(article.pdf_label || 'View Document')} &rarr;</a>
+          </div>`
+    : '';
+
+  return `${GENERATED_NEWS_MARKER}
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-1P1EMJ7DXW"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-1P1EMJ7DXW');
+  </script>
+  <title>${title} | Friends of Tunbridge Wells &amp; Rusthall Commons</title>
+  <meta name="description" content="${summary}">
+
+  <!-- Open Graph Meta Tags -->
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="${canonicalUrl}">
+  <meta property="og:title" content="${title}">
+  <meta property="og:description" content="${summary}">
+  <meta property="og:image" content="${imageRel}">
+
+  <!-- Favicon & Touch Icons -->
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="../assets/images/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/images/favicon-32x32.png">
+  <link rel="apple-touch-icon" href="../assets/images/apple-touch-icon.png">
+  <link rel="manifest" href="../site.webmanifest">
+  <meta name="theme-color" content="#133926">
+
+  <!-- Stylesheets -->
+  <link rel="stylesheet" href="../assets/css/nt-style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@500;700;800&family=Inter:wght@400;500;600;700&family=Roboto+Condensed:wght@700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+  <!-- Urgent Top Announcement Bar -->
+  <aside class="urgent-notice-bar" role="region" aria-label="Campaign Notice">
+    <div class="urgent-notice-content">
+      <span class="urgent-tag">COMMONS SALE NOTICE</span>
+      <span class="urgent-text">Over 3,000 residents have backed The Friends' community bid to buy the Commons.</span>
+      <a href="../campaign.html#pledge" class="urgent-link">Read bid details &amp; pledge support &rarr;</a>
+    </div>
+  </aside>
+
+  <!-- Site Header -->
+  <header class="site-header" role="banner">
+    <div class="container header-inner">
+      <a href="../index.html" class="brand-link">
+        <img src="../assets/images/logo-alpha.webp" alt="Friends of Tunbridge Wells and Rusthall Commons" class="brand-logo" width="100" height="100">
+        <div class="brand-text">
+          <span class="brand-line">FRIENDS OF TUNBRIDGE WELLS</span>
+          <span class="brand-line">AND RUSTHALL COMMONS</span>
+        </div>
+      </a>
+
+      <!-- Desktop Navigation -->
+      <nav class="nav-desktop" role="navigation" aria-label="Primary Navigation">
+        <a href="../campaign.html" class="nav-link">Sale</a>
+        <a href="../explore.html" class="nav-link">Explore</a>
+        <a href="../news.html" class="nav-link active">News</a>
+        <a href="../events.html" class="nav-link">Events</a>
+        <a href="../support-us.html" class="nav-link">Support</a>
+        <a href="../about.html" class="nav-link">About</a>
+        <a href="../contact.html" class="nav-link">Contact</a>
+      </nav>
+
+      <!-- Header Action Buttons -->
+      <div class="header-cta-group">
+        <a href="../support-us.html#donate" class="btn btn-terracotta btn-sm">Donate</a>
+        <a href="../support-us.html#membership" class="btn btn-secondary btn-sm">Become a Member</a>
+        <button type="button" class="mobile-toggle" aria-label="Toggle navigation menu" onclick="document.querySelector('.nav-desktop').classList.toggle('nav-mobile-open')">
+          <svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" role="main">
+
+    <!-- Article Header Banner -->
+    <section class="page-header-nt">
+      <div class="container" style="max-width: 860px;">
+        <div style="margin-bottom: 1rem; font-size: 0.85rem; color: #4f5952;">
+          <a href="../index.html" style="color: inherit; text-decoration: underline;">Home</a> &rsaquo;
+          <a href="../news.html" style="color: inherit; text-decoration: underline;">News &amp; Stories</a> &rsaquo;
+          <span style="color: #1b382b; font-weight: 600;">${category}</span>
+        </div>
+        <span class="page-kicker">${category}</span>
+        <h1 class="page-title" style="font-size: 2.35rem; line-height: 1.2;">${title}</h1>
+        <div style="font-size: 0.9rem; color: #4f5952; margin-top: 1rem;">
+          Published by <strong>${author}</strong> &bull; ${dateDisplay}
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Article Body -->
+    <section style="padding: 3.5rem 0;">
+      <div class="container" style="max-width: 860px;">
+
+${imageBlock}        <div class="prose" style="font-size: 1.08rem; line-height: 1.75; color: var(--nt-charcoal);">
+${bodyHtml}${pdfBlock}
+        </div>
+
+        <!-- Back to News -->
+        <div style="margin-top: 3.5rem; padding-top: 2rem; border-top: 2px solid var(--nt-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+          <a href="../news.html" class="btn btn-secondary btn-sm">&larr; Back to All News &amp; Stories</a>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Clean Editorial Footer -->
+  <footer class="site-footer" role="contentinfo">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="footer-brand-header">
+            <img src="../assets/images/logo-alpha.webp" alt="Friends of the Commons Logo" class="footer-brand-logo" width="60" height="60" loading="lazy" decoding="async">
+            <div class="footer-brand-title-wrap">
+              <span class="footer-brand-title">The Friends of</span>
+              <span class="footer-brand-sub">Tunbridge Wells &amp; Rusthall Commons</span>
+            </div>
+          </div>
+          <p>
+            The Friends of Tunbridge Wells and Rusthall Commons is an independent registered charity (No. 1013975) dedicated to fundraising, community ownership, and protecting 256 acres of historic common land.
+          </p>
+          <p class="footer-note">
+            Working in active partnership with <strong>The Commons Conservators</strong>, caring for the land under the 1890 Act.
+          </p>
+          <div style="margin-top: 0.75rem;">
+            <a href="https://twcommons.org/" target="_blank" rel="noopener" style="display: inline-flex; align-items: center; gap: 0.35rem; color: #9ee0b8; font-size: 0.82rem; font-weight: 600; text-decoration: none;">
+              <span>The Commons Conservators &amp; byelaws at twcommons.org</span> &rarr;
+            </a>
+          </div>
+
+          <!-- Social Media Channels -->
+          <div class="footer-social-wrap">
+            <span class="footer-social-label">Follow our community</span>
+            <div class="footer-social-links">
+              <a href="https://www.facebook.com/friendsofthecommons/" target="_blank" rel="noopener" class="footer-social-btn" aria-label="Follow Friends of the Commons on Facebook">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg>
+                <span>Facebook</span>
+              </a>
+              <a href="https://www.instagram.com/friendsofthecommon/" target="_blank" rel="noopener" class="footer-social-btn" aria-label="Follow Friends of the Commons on Instagram">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/></svg>
+                <span>Instagram</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="footer-col">
+          <h3 class="footer-heading">Navigation</h3>
+          <ul class="footer-links">
+            <li><a href="../index.html">Overview</a></li>
+            <li><a href="../campaign.html">The Commons Sale &amp; Bid</a></li>
+            <li><a href="../explore.html">Maps, Rocks &amp; Trails</a></li>
+            <li><a href="../support-us.html">Support Us</a></li>
+            <li><a href="../events.html">Events &amp; Walks</a></li>
+            <li><a href="../news.html">News &amp; Stories</a></li>
+            <li><a href="../about.html">The Friends Story &amp; Governance</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3 class="footer-heading">Contact &amp; Legal</h3>
+          <ul class="footer-links">
+            <li><a href="../contact.html">Contact Trustees &amp; Secretary</a></li>
+            <li><a href="../legacy.html">Leave a Gift in Your Will (Legacies)</a></li>
+            <li><a href="../campaign.html#faq-gdpr">Pledge Data Privacy Notice</a></li>
+            <li><a href="../assets/docs/objects-and-rules.pdf" target="_blank" rel="noopener">Charity Constitution &amp; Rules (PDF)</a></li>
+            <li><a href="../assets/docs/safeguarding-policy.pdf" target="_blank" rel="noopener">Safeguarding Policy (PDF)</a></li>
+            <li><a href="https://register-of-charities.charitycommission.gov.uk/charity-search/-/charity-details/1013975" target="_blank" rel="noopener">Charity Commission Register</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; 2026 The Friends of Tunbridge Wells and Rusthall Commons</div>
+        <div style="font-size: 0.8rem;">Independent charity working in partnership with the Commons Conservators</div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js"></script>
+</body>
+</html>
+`;
+}
+
+function buildNewsPages() {
+  const newsDir = path.join(rootDir, 'data/news');
+  const newsHtmlPath = path.join(rootDir, 'news.html');
+
+  if (!fs.existsSync(newsDir) || !fs.existsSync(newsHtmlPath)) {
+    console.warn('[Build] Notice: Skipping news pages (missing directory or news.html).');
+    return;
+  }
+
+  const files = fs.readdirSync(newsDir).filter(f => f.endsWith('.json'));
+  const articles = files.map(file => {
+    const raw = JSON.parse(fs.readFileSync(path.join(newsDir, file), 'utf8'));
+    const date = extractNewsDate(raw, file);
+    const formattedDate = formatNewsDate(date);
+    const fallbackSlug = file.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/\.json$/, '');
+    const url = (raw.url || `news/${fallbackSlug}.html`).replace(/^\//, '');
+    const resolvedImage = resolveNewsImage(raw.image);
+
+    return {
+      ...raw,
+      _file: file,
+      date,
+      formattedDate,
+      url,
+      resolvedImage
+    };
+  });
+
+  // Sort newest first
+  articles.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  // 1. Generate individual article pages if missing or previously generated by build.js
+  for (const article of articles) {
+    if (!article.url.startsWith('news/') || !article.url.endsWith('.html')) continue;
+    const targetPath = path.join(rootDir, article.url);
+    const exists = fs.existsSync(targetPath);
+    const isGenerated = exists && fs.readFileSync(targetPath, 'utf8').includes(GENERATED_NEWS_MARKER);
+
+    if (!exists || isGenerated) {
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.writeFileSync(targetPath, buildNewsArticleHtml(article), 'utf8');
+      console.log(`[Build] Generated news article page ${article.url} from data/news/${article._file}`);
+    }
+  }
+
+  // 2. Compile news.html #news-grid
+  let newsHtml = fs.readFileSync(newsHtmlPath, 'utf8');
+  const gridPattern = /(<div id="news-grid" class="grid-2 news-article-grid"[^>]*>)[\s\S]*?(<\/div>\s*<div class="load-more-wrapper")/;
+
+  if (gridPattern.test(newsHtml)) {
+    const cardsHtml = articles.map((article, idx) => {
+      const title = escapeHtml(article.title);
+      const summary = escapeHtml(article.summary);
+      const category = escapeHtml(article.category || 'News');
+      const tagText = article.formattedDate ? `${category} &bull; ${escapeHtml(article.formattedDate)}` : category;
+      const imgPriority = idx === 0 ? 'fetchpriority="high"' : 'loading="lazy"';
+      const creditText = article.photo_credit
+        ? (/^(photo|photograph)/i.test(article.photo_credit.trim()) ? article.photo_credit.trim() : `Photo: ${article.photo_credit.trim()}`)
+        : '';
+
+      const imgMarkup = article.resolvedImage
+        ? `            <div class="sharp-card-img-wrap">
+              <img src="${escapeHtml(article.resolvedImage)}" alt="${title}" width="550" height="260" ${imgPriority} decoding="async" style="height: 240px; width: 100%; object-fit: cover;">
+            </div>\n`
+        : '';
+
+      const creditMarkup = creditText
+        ? `              <span class="photo-credit" style="margin-bottom: 0.5rem;">${escapeHtml(creditText)}</span>\n`
+        : '';
+
+      const pdfBtn = article.pdf_url
+        ? `\n                <a href="${escapeHtml(article.pdf_url)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+                  ${escapeHtml(article.pdf_label || 'View Document')}
+                </a>`
+        : '';
+
+      return `          <!-- Article: ${title} -->
+          <article class="sharp-card news-card">
+${imgMarkup}            <div class="sharp-card-content">
+${creditMarkup}              <span class="sharp-card-tag">${tagText}</span>
+              <h3 class="sharp-card-h3">${title}</h3>
+              <p class="sharp-card-p">
+                ${summary}
+              </p>
+              <div style="margin-top: auto; padding-top: 1rem; border-top: 1px solid var(--nt-border-subtle); display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                <a href="${escapeHtml(article.url)}" class="btn btn-primary btn-sm">
+                  Read Full Article &rarr;
+                </a>${pdfBtn}
+              </div>
+            </div>
+          </article>`;
+    }).join('\n\n');
+
+    newsHtml = newsHtml.replace(gridPattern, `$1\n\n${cardsHtml}\n\n        $2`);
+    fs.writeFileSync(newsHtmlPath, newsHtml, 'utf8');
+    console.log(`[Build] Successfully compiled ${articles.length} news articles into news.html`);
+  }
+}
+
+// -------------------------------------------------------------
 // EXECUTE ALL PAGE COMPILERS
 // -------------------------------------------------------------
 function buildAll() {
@@ -1005,6 +1430,7 @@ function buildAll() {
   buildAboutPage();
   buildSupportPage();
   buildContactPage();
+  buildNewsPages();
   minifyAll();
   console.log('--- Build Finished Successfully ---');
 }
